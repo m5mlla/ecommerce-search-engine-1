@@ -1,427 +1,321 @@
-# Lab Book - E-Commerce Product Search
+# Lab Book – E-Commerce Product Search
 
-**Assignment 2 — Project Plan**
-
-**Team Data Dragons:** Milla Aurelia Meertz, Neele Mundt, Isabell Wallerath
-
+**Assignment 2 – Project Plan**  
+**Date:** 12 December 2026  
+**Team Data Dragons:** Milla Aurelia Meertz, Neele Mundt, Isabell Wallerath  
 **Course:** DIS17 Suchmaschinentechnologie, WS 2026/27
 
-This lab book documents our project plan, experiments and decisions. We will update it throughout the project. The approaches described below are planned experiments; no results have been measured yet.
+This lab book documents our plan, experiments and decisions and is updated throughout the project. Everything below is planned; no results have been measured yet.
 
 ## 1. Use case and objectives
 
-### Use case
+An online retailer has observed that customers often fail to find relevant products, potentially leading to lost sales. As consultants, we will investigate why and develop two search systems that aim to improve on the course baseline.
 
-An online retailer has noticed that customers frequently fail to find relevant products. This may lead to customers leaving the website without buying anything.
+The course project page reports a baseline with NDCG@100 of 0.2603, Recall@100 of 0.3243 and Reciprocal Rank of 0.3966. These are supplied reference values. Direct comparison requires matching data and evaluation settings; otherwise, our reproduced baseline will be the main reference.
 
-Our task is to investigate possible reasons for poor search results, implement two improvements and evaluate their effects.
+Shoppers describe a need in a short query. A relevant product should match the product type and key requirements such as brand, colour, size or compatibility.
 
-The intended users are shoppers who describe a product need in a short search query. A relevant result should match both the product type and important requirements, such as brand, colour, size or compatibility.
+Product search presents several information retrieval challenges:
 
-Product search presents several challenges:
+- **Vocabulary mismatch:** customers and sellers may use different words, such as `couch` and `sofa`.
+- **Word forms and identifiers:** queries may contain `shirts`, `65in`, `usb-c` or model numbers.
+- **Sparse or noisy text:** titles may be short and descriptions may be empty or contain unrelated advertising (Tsagkias et al., 2020).
+- **Graded relevance:** products can be exact matches, substitutes, complements or irrelevant. The label depends on the query and relevance guidelines, not simply on whether one requirement is missing (Reddy et al., 2022).
 
-- Customers and sellers may use different words for the same product.
-- Queries and product descriptions may use different word forms, such as `shirt` and `shirts`.
-- Descriptions may contain repeated advertising or references to other products.
-- Important information may appear only in the title or only in the description.
-- Similar products do not necessarily meet the same requirements.
-
-
-The ESCI dataset distinguishes exact matches, substitutes, complements and irrelevant products. These categories describe product relevance; they are not categories of linguistic synonyms (Reddy et al., 2022).
+The reported Recall@100 suggests limited coverage of judged relevant products within the first 100 results. We will investigate whether relevant products are missing from the candidate set or ranked too low. Re-ranking alone cannot recover products outside its candidate set.
 
 ### Objectives
 
-Our main objective is to improve the quality of ranked search results compared with a reproducible baseline.
-
-We will:
-
 1. Investigate common search failures.
-2. Implement two approaches that address different problems.
-3. Compare their results using the same data and evaluation settings.
-4. Explain improvements, limitations and unsuccessful experiments.
-5. Keep the implementation compatible with the course template.
-
-Our main evaluation measure will be **NDCG@100**. We will also use **Recall@100** and **Reciprocal Rank**.
-
+2. Develop an improved lexical system and a hybrid system to examine whether neural methods provide useful additional benefits.
+3. Compare configurations under consistent evaluation conditions, using NDCG@100 as the main measure and Recall@100 and Reciprocal Rank as secondary measures.
+4. Explain gains, losses and unsuccessful experiments and recommend a system, considering response time and implementation effort.
 
 ## 2. Available resources
 
 | Resource | Planned use |
 | --- | --- |
-| TREC 2024 product collection | Product IDs, titles and descriptions form the searchable collection. We will check the actual course files, record count and unique IDs. |
-| Queries | Search requests used to develop and evaluate our approaches. |
-| Relevance judgments — Qrels | Labels indicating how relevant a product is to a query. We will check their meaning and the evaluation rules before using them. |
-| Additional product catalogue | Possible source of product information. Availability, permission, field coverage and ID matching must be verified before use. |
-| ESCI Shopping Queries | Possible source of terminology examples from an approved training or development subset. Evaluation queries must remain separate. |
-| Course template | Starting point for the web service, Elasticsearch connection, API responses and run-file generation. |
-| Course lectures | Basis for decisions about text analysis, retrieval, query expansion and evaluation. |
-| Log data | Used according to the course instructions when available. We will check what the logs contain before interpreting them. |
+| `collection.trec`, TREC 2024 product collection | Searchable collection with product ID, title and description. The published collection contains 1,661,907 products; we will verify the course files and unique IDs. |
+| Additional product catalogue provided in the course | Enrichment with available bullet points, brand, colour and category. Use is permitted by the lecturer as long as original IDs are preserved. The mapping through `trecid` will be checked. |
+| TREC 2024 queries, including `qid2query.tsv`, and development Qrels | Tuning, validation and run-file generation. Qrels provide relevance judgments. |
+| ESCI Shopping Queries, English training split | Synonym candidates and optional re-ranker training. Overlap with evaluation queries will be checked and excluded. |
+| Course template, FastAPI and Elasticsearch | Fixed API and implementation structure for both systems. |
+| Extended Qrels and Stella logs | Later offline evaluation and online interleaving analysis, following the course schedule. |
 
+Metadata coverage, missing values and ID matching will be checked before enrichment.
 
-## 3. Initial analysis and baseline
+## 3. Problem analysis and baseline
 
-### Investigating search failures
+Before tuning, we will inspect up to 30 of the worst baseline queries from the tuning set and a small random sample from the same set. We will label failures to guide our experiments. Failure shares in the worst-performing sample will not be treated as representative of all queries.
 
-Before choosing settings, we will check:
+In the corpus, we will check missing fields, duplicate IDs, text lengths, advertising text and examples involving brands, units, multiple requirements or negation.
 
-- Missing titles or descriptions.
-- Duplicate product IDs.
-- The length of titles and descriptions.
-- Repeated advertising text.
-- Examples involving brands, model numbers, sizes and units.
-- Queries with several requirements or negative expressions such as `without`.
+| ID | Failure type | Example | Planned response |
+| --- | --- | --- | --- |
+| F1 | Vocabulary mismatch | `couch` versus `sofa` | Controlled synonyms in System 1; dense retrieval in System 2; optional RM3 |
+| F2 | Word forms, units and model numbers | `shirts`, `65in`, `usb-c` | Light stemming; optional identifier splitting and unit normalisation |
+| F3 | Sparse or noisy product text | Empty or advertising-heavy descriptions | Metadata enrichment and title weighting |
+| F4 | Attribute requirements ignored | `nike running shoes red size 8` | Brand, colour and category fields with documented weighting |
+| F5 | Relevant products ranked too low | A less suitable product ranks above a closer match | Cross-encoder re-ranking |
+| F6 | Task-oriented queries | `birthday party essentials` | Dense retrieval; optional LLM reformulation |
 
-After creating the baseline, we will inspect up to 30 low-performing queries from the tuning set and a small random sample from the same set.
+Lexical matching can struggle with vocabulary differences and word variants (Nigam et al., 2019). Task-oriented queries are also a focus of the TREC 2025 Product Search task. We will examine whether these problems occur in our query set.
 
-The tuning set contains the queries we are allowed to use for developing our methods. We will not use the final evaluation queries to choose settings or create synonym rules.
+**Baseline B0:** standard analyzer, `title` and `description`, BM25 with default parameters, equal field weighting and no expansion. The exact query construction will be recorded.
 
-| Possible problem | Example | Planned response |
-| --- | --- | --- |
-| Different word forms | `shirt` and `shirts` | Approach 1: light stemming |
-| Different vocabulary | `sofa` and `couch` | Approach 2: controlled query expansion |
-| Advertising in descriptions | A description mentions unrelated products | Approach 1: stronger title weighting |
-| Sensitive product identifiers | `USB-C` or a model number | Check how the analyzer processes them |
-| Missing information | No compatibility information | Record the limitation and consider metadata later |
-| Complex requirements | Several conditions in one query | Inspect failures and document what our approaches cannot solve |
+The baseline is only our comparison point, not one of our two improved approaches.
 
-The selected failure examples help us understand problems. They do not show how common each problem is across all queries.
+The TREC 2023 overview reports that traditional retrieval systems often outperformed general-purpose pretrained embeddings (Campos et al., 2023). We will therefore strengthen lexical retrieval first and test neural additions separately.
 
-### Baseline
-
-Our baseline will use:
-
-- The standard analyzer.
-- The `title` and `description` fields.
-- BM25 as the retrieval model.
-- No additional field weighting.
-- No query expansion.
-
-BM25 will remain the retrieval model in both approaches. This allows us to study the effects of text processing, field weighting and query expansion without changing several unrelated parts at once.
-
-The simple baseline is only our comparison point. It is not one of our two proposed improvements.
-
-The course project page reports these reference values:
-
-| Measure | Supplied reference value |
-| --- | --- |
-| NDCG@100 | 0.2603 |
-| Recall@100 | 0.3243 |
-| Reciprocal Rank | 0.3966 |
-
-These are not our own results. We will compare directly with them only if the collection, queries, relevance judgments and evaluation settings match.
-
-Traditional retrieval methods have performed strongly in product search. The TREC 2023 overview reports weaker results for several general-purpose dense retrieval models (Campos et al., 2023). This supports starting with manageable lexical methods, but it does not mean that neural methods cannot be useful.
-
-## 4. Approach 1: text analysis and field weighting
+## 4. System 1: enriched lexical retrieval
 
 ### Research question
 
-Can improved text processing and a stronger emphasis on product titles produce more relevant search results?
+How far can metadata, text analysis, retrieval model choice, field weighting and controlled query expansion improve lexical product search?
 
 ### Hypotheses
 
-- **H1:** Stemming improves matching when queries and products use different word forms.
-- **H2:** Giving titles more weight reduces the influence of unrelated advertising in descriptions.
+- **H1:** Metadata improves coverage of relevant products.
+- **H2:** Light stemming improves matching between word forms.
+- **H3:** Title and attribute weighting reduces the influence of unrelated description text.
+- **H4:** Controlled expansion improves recall for affected queries while maintaining ranking quality.
 
-### Planned implementation
+### S1.1 Metadata
 
-We will compare the standard analyzer with a pipeline containing:
+Available bullet points, brand, colour and category will be added as separate fields through the verified `trecid` mapping. Original product IDs will be preserved.
 
-1. **Tokenization:** splitting text into searchable terms.
-2. **Lowercasing:** treating uppercase and lowercase forms equally.
-3. **English stopword removal:** removing common words that often provide little information.
-4. **Light English stemming:** reducing related word forms to a shared form.
+We will document field coverage, mappings and the query used to search the additional fields.
 
-We will check the produced terms before indexing the full collection. Examples will include plurals, hyphenated words, brands, model numbers and units.
+### S1.2 Analysis pipelines
 
-Query processing and document processing must be compatible. Product IDs will remain unchanged and will be stored as `keyword` values.
+- **P0:** standard analyzer, used by the baseline.
+- **P1:** lowercasing, ASCII folding, English stopword removal with negations retained, and light English stemming.
+- **Optional P2:** P1 plus identifier splitting and selected unit normalisation, such as `65in` to `65 inch`.
 
-We will also test **field weighting**. This means that a match in the title can contribute more to the score than a match in the description.
+An analyzer turns text into searchable terms. We will inspect its output for brands, hyphenated expressions, model numbers and units before full indexing. Query and document processing will be compatible.
 
-The initial title-to-description weights will be:
+P2 will only be implemented where the observed failures justify it. The actual behaviour of `word_delimiter_graph` and any normalisation rules will be checked.
 
-- `1:1` equal weighting.
-- `2:1` greater title weight.
-- `3:1` a stronger title preference.
+### S1.3 Field weighting
 
-These values are starting points for comparison, not settings that we already know are best.
+We will compare title-to-description weights of `1:1`, `2:1` and `3:1`, keeping other settings fixed.
 
-Both fields will remain searchable. The exact Elasticsearch query and weighting settings will be recorded.
+Where metadata is available, we may test one additional brand/category weighting configuration. Descriptions remain searchable because important information may be absent from titles.
 
-### Separate comparisons
+### S1.4 Retrieval models
 
-| Configuration | Change from baseline | Purpose |
+We will compare:
+
+- BM25 with default parameters.
+- BM25 with a small, documented parameter search.
+- LM Dirichlet with a small, documented parameter search (Zhai and Lafferty, 2004).
+
+The fields, analyzer and field weights will remain fixed during this comparison. DFR is an optional additional model (Amati and van Rijsbergen, 2002).
+
+The query construction must support the compared models. Elasticsearch's `combined_fields` supports only BM25 and requires the same search analyzer across its fields. It will therefore not be used for the LM Dirichlet or DFR comparisons.
+
+### S1.5 Controlled query expansion
+
+We will create versioned synonym rules, each with a source and reason, reviewed by the group.
+
+Original terms will have weight `1.0`; alternative expressions will initially have weights of `0.25` or `0.5`. Alternatives per rule will be limited. Multiword expressions will be handled explicitly.
+
+Substitute products and accessories will not automatically be treated as synonyms. Rules will use only permitted development resources and will be frozen before validation.
+
+**Optional RM3:** expansion based on initially retrieved products (Abdul-Jaleel et al., 2004). It will first be compared separately with the same lexical reference, rather than automatically combined with synonyms.
+
+**Optional attribute detection:** identify brand or colour expressions and boost matching fields.
+
+### Experiment plan
+
+| Experiment | Comparison | Purpose |
 | --- | --- | --- |
-| B0 | No change | Baseline |
-| A1 | Modified analyzer only | Measure the effect of text processing |
-| A2 | Title weighting only | Measure the effect of field weighting |
-| A3 | Modified analyzer and selected title weighting | Test their combined effect |
+| E1 | B0 versus metadata enrichment only | Isolate the metadata effect |
+| E2 | B0 versus P1 on title and description only | Isolate the analyzer effect |
+| E3 | Combine supported metadata and analyzer changes | Test their combination |
+| E4 | Compare field weights on one fixed configuration | Isolate the weighting effect |
+| E5 | Compare retrieval models with other settings fixed | Isolate the model effect |
+| E6 | Selected lexical configuration with and without synonyms | Isolate the expansion effect |
 
-### Reasons for this approach
+We will not test every possible combination. Where practical, important components will also be removed individually from the selected system to check whether they still contribute.
 
-Stemming may help when a customer searches for one word form and a product uses another.
+### Risks and selection
 
-Titles often describe the actual product more directly than long descriptions. Giving titles more weight may therefore reduce the influence of unrelated text.
+Stemming can merge distinct terms, metadata can add noise, strong title weighting can hide description-only information, and broad expansion can cause query drift.
 
-### Risks and decision rule
+Settings will be chosen on tuning queries using NDCG@100, with Recall@100, Reciprocal Rank, response time and query-level failures considered alongside it. Components will be retained only where their benefits justify their costs and trade-offs.
 
-Stemming can also merge words that should remain different. Stopword removal may remove meaningful words, including negation. We will inspect these cases rather than assume that every processing step helps.
-
-Descriptions may contain important information that is missing from titles. For this reason, title weighting will be limited and evaluated.
-
-We will select settings using tuning queries and NDCG@100. Recall@100 and Reciprocal Rank will help us identify trade-offs.
-
-If a processing step reduces quality, we will document the result and may exclude that step from the final configuration.
-
-## 5. Approach 2: controlled query expansion
+## 5. System 2: hybrid retrieval with re-ranking
 
 ### Research question
 
-Can adding verified alternative expressions improve search when customers and product descriptions use different vocabulary?
+Do semantic retrieval and neural re-ranking add enough quality over System 1 to justify their computational cost?
 
-### Hypothesis
+### Hypotheses
 
-- **H3:** Query expansion improves recall for affected queries while maintaining ranking quality.
+- **H5:** Fusion improves coverage by combining complementary lexical and dense results.
+- **H6:** Re-ranking improves NDCG@100 and Reciprocal Rank within a fixed candidate set.
 
-### Planned implementation
+### S2.1 Dense retrieval
 
-**Query expansion** adds alternative terms to a search query. For example, a verified rule could connect `sofa` and `couch`.
+We will select one small pretrained bi-encoder, such as `intfloat/e5-small-v2` or `BAAI/bge-small-en-v1.5`.
 
-We will create a small, versioned set of English synonym or equivalent-expression rules.
+A bi-encoder represents queries and products as vectors, allowing retrieval through semantic similarity rather than word overlap alone.
 
-For each rule, we will record:
+The initial product input will contain title and available brand/category information. Input formatting, missing-field handling and model instructions will be recorded. Differences from the lexical input will be considered when interpreting results.
 
-- The original expression.
-- The alternative expressions.
-- Their source.
-- The reason for including the rule.
+We will use an Elasticsearch `dense_vector` field and k-nearest-neighbour search. A sample-based feasibility check will estimate indexing time, storage and query time before processing the full collection.
 
-The group will manually review the rules. Related products, substitutes and accessories will not automatically be treated as synonyms.
+**Fallback:** if full-corpus dense retrieval is too costly, we may semantically score the top 1,000 System 1 candidates. This will be reported as candidate re-ranking, not independent dense retrieval.
 
-Rules will be based only on permitted development resources. If ESCI examples are used, they must come from an approved subset without overlap with the final evaluation queries.
+### S2.2 Fusion
 
-We will apply expansion at **query time**, when a search request is processed. This allows us to change the rules without rebuilding the product index.
+System 1 and independent dense results will be combined using Reciprocal Rank Fusion, RRF (Cormack et al., 2009):
 
-The original terms will be retained. Alternatives will be added with less weight.
+    RRF score(document) = sum of 1 / (60 + rank)
 
-Our initial alternative-term weights will be `0.25` and `0.5`, compared with an original-term weight of `1.0`. We will limit and record the number of alternatives per rule.
+RRF combines ranking positions without requiring scores from the two models to share a scale.
 
-Multiword expressions will be handled explicitly. Brands, model numbers, sizes and compatibility expressions will only be expanded when equivalence has been checked.
+The initial constant will be `60`. Input ranking depths will be fixed and recorded. The fallback candidate-scoring experiment will not be presented as equivalent to independent retrieval and fusion.
 
-### Reasons for this approach
+### S2.3 Re-ranking
 
-Query expansion directly addresses vocabulary mismatch. It is understandable, can be implemented without training a neural model and allows us to explain each added expression.
+We will use one pretrained cross-encoder, initially `cross-encoder/ms-marco-MiniLM-L6-v2`, to re-rank the fused top 100.
 
-### Risks and decision rule
+A cross-encoder reads the query and product text together. We will use title and description and document text shortening, model version, candidate depth and hardware.
 
-An incorrect or overly broad alternative can cause query drift: results move away from the original information need.
+The comparison before and after re-ranking will use the same candidates. Reordering the same 100 products cannot change Recall@100, although NDCG@100 and Reciprocal Rank can change.
 
-To reduce this risk:
+If feasible, one larger candidate depth will be tested to allow products below rank 100 to enter the evaluated top 100.
 
-- We will prefer equivalent expressions over loosely related terms.
-- We will leave out ambiguous rules.
-- Original terms will receive more weight than alternatives.
-- Rules will be frozen before final evaluation.
+### Main comparisons
 
-We will report results for all evaluation queries and separately examine the queries that were actually expanded. This helps us understand whether limited rule coverage affects the overall result.
+| Run | Configuration | Purpose |
+| --- | --- | --- |
+| S1-selected | Selected lexical system | Reference |
+| S2-dense | Dense retrieval alone | Examine independent semantic retrieval |
+| S2-rrf | Lexical and dense retrieval with RRF | Measure fusion |
+| S2-rerank | The same fused candidates with cross-encoder re-ranking | Measure re-ranking |
 
-### Comparison with Approach 1
+Direct re-ranking of System 1 candidates may be added to test whether the cross-encoder helps without dense retrieval.
 
-Approach 2 will first use the baseline analyzer, field weights and BM25 settings.
+### Optional extensions and risks
 
-This gives us two separate comparisons:
+Optional extensions are cross-encoder fine-tuning on permitted English ESCI pairs and automatic LLM reformulation for task-oriented queries, such as Query2doc (Wang, Yang and Wei, 2023).
 
-- Baseline versus text analysis and field weighting.
-- Baseline versus controlled query expansion.
+They will only be attempted after the main comparisons. Test queries will not be manually rewritten.
 
-If both approaches show useful results during development and time permits, we may test their combination as an additional configuration.
+Risks include CPU response time, embedding storage, Docker image size and weak performance on product text without additional training. Response time will be measured from the first working neural configuration.
 
-## 6. Integration with the course template
+## 6. Implementation in the course template
 
-### Implementation structure
+**Each system will be implemented in a separate repository** based on the provided FastAPI and Elasticsearch template.
 
-We will use the provided FastAPI and Elasticsearch template.
+Endpoints, parameters and response formats will remain unchanged.
 
-| File or component | Planned work |
-| --- | --- |
-| `app.py` | Implement index creation, product indexing and retrieval logic in the provided places marked with `TODO`. |
-| `create_run_file.py` | Complete run-file generation for offline evaluation. |
-| `.env.example` and a local `.env` | Use the provided configuration variables. The local `.env` will contain the settings for the environment in which the service runs. |
-| `data/` | Store the product collection locally. Its contents are not tracked by git. |
-| `requirements.txt` | Add dependencies if needed. |
-| `test/` | Run the supplied tests and add useful tests where necessary. |
-| `models.py` | Respect the existing API response models. |
+- `/health` retains the service health check.
+- `/index` builds or rebuilds the required index, analyzers, fields, retrieval-model settings and vectors.
+- `/ranking` contains retrieval, weighting, expansion, fusion and re-ranking.
+- Both response modes controlled by `b_online` will be preserved.
+- `create_run_file.py` will generate the required TREC-format files.
+- Existing response models in `models.py` will be respected.
 
-The configuration will use:
+Configuration will use `ELASTICSEARCH_URL`, `INDEX_NAME` and `COLLECTION_PATH`. Additional dependencies will be documented. Models will be loaded once where practical.
 
-- `ELASTICSEARCH_URL` for the Elasticsearch address.
-- `INDEX_NAME` for the search index.
-- `COLLECTION_PATH` for the product collection file.
+The supplied tests will be run with `pytest test/`. The run-file tests should pass once `write_run_file` has been implemented. Retrieval quality will be evaluated separately.
 
-### API compatibility
-
-The API endpoints, their parameters and response formats will remain unchanged.
-
-| Endpoint | Role in our implementation |
-| --- | --- |
-| `/health` | Check that the service is running. |
-| `/index` | Create or rebuild the index and index the product collection. |
-| `/ranking` | Process a query and return ranked results. |
-
-The analysis pipeline for Approach 1 will be configured during index creation. Changes that affect indexed terms will require rebuilding the index.
-
-Title weighting and query expansion will be implemented in the retrieval logic behind `/ranking`.
-
-The `query` parameter and the two response modes controlled by `b_online` will be preserved:
-
-- Online mode returns the expected search-result response.
-- Offline mode returns document IDs, ranks and scores for run-file generation.
-
-### Implementation checks
-
-We will run the supplied tests with `pytest test/`.
-
-The two tests for `write_run_file` are expected to fail until that function has been implemented. They should pass once run-file generation is complete.
-
-Passing the tests confirms parts of the implementation behaviour. It does not show that the search results are relevant. Retrieval quality will be evaluated separately using relevance judgments.
-
-### Re-ranking and other extensions
-
-**Re-ranking** changes the order of products already retrieved by a first search stage.
-
-We will not include it in the initial implementation. Our two approaches first investigate matching and ranking through text analysis, field weighting and query expansion.
-
-Re-ranking may become a later extension if error analysis shows that relevant products are retrieved but placed too low. It cannot recover products missing from its candidate set.
-
-Dense retrieval, RM3, additional retrieval models, fine-tuning and LLM query rewriting are outside the core plan.
+The system used for Stella online evaluation will be selected after development, considering NDCG@100 and response time.
 
 ## 7. Evaluation and reproducibility
 
 ### Data separation
 
-We will first check the training, development and held-out evaluation sets provided by the course.
+We will follow the course-defined splits where available. Otherwise, development queries will be split with a fixed seed into:
 
-If no fixed tuning and validation split is provided, we plan to split development queries into:
+- **30% tuning:** failure analysis, settings and expansion rules.
+- **70% validation:** the planned comparison of selected configurations.
 
-- **30% tuning:** used for failure analysis, choosing settings and developing expansion rules.
-- **70% validation:** used for the planned comparison.
+Duplicate query texts will remain together. Rules and settings will be frozen before validation. Further adaptation after inspecting validation results will be documented as additional development.
 
-The split will use a fixed random seed. Duplicate query texts will remain in the same partition.
+The final held-out set will not be used to select methods or parameters. External resources will be checked for overlapping query IDs or texts.
 
-We will not repeatedly change methods after inspecting validation results without recording that this makes the validation set part of development.
+### Measures and analysis
 
-The final held-out evaluation set will remain untouched until the configurations and expansion rules are frozen.
+NDCG@100 is the main measure; Recall@100 and Reciprocal Rank are secondary measures. These will be computed with `trec_eval` or the required course tool. Response time will be measured separately.
 
-### Evaluation measures
+Grade mapping, relevance thresholds, evaluation cutoffs and treatment of unjudged products will be recorded. Missing judgments do not prove irrelevance, but their treatment in score calculation follows the evaluation protocol.
 
-| Measure | Meaning and purpose |
-| --- | --- |
-| NDCG@100 | Measures ranking quality within the first 100 results and considers different relevance grades. This is our main measure. |
-| Recall@100 | Measures how many judged relevant products appear within the first 100 results. |
-| Reciprocal Rank | Measures how early the first relevant product appears. |
-| Response time | Provides an additional indication of practical feasibility under recorded conditions. |
+We will report average and per-query results, including results for expanded queries. Candidate coverage and ranking changes will be distinguished.
 
-We will use `trec_eval` or the evaluation tool required by the course.
-
-We will record the relevance-grade mapping, the threshold for treating a product as relevant and any ranking cutoff.
-
-Unjudged products and queries without relevant judgments will be handled according to the course protocol. Missing judgments do not prove that a product is irrelevant.
+If a paired statistical test is used, its assumptions and handling of multiple comparisons will be stated. It will support, not decide, the recommendation.
 
 ### Run files
 
-All configurations will use the same collection, query set, relevance judgments and retrieval depth.
-
-Run files will use the required six-column TREC format:
+Run files will use the TREC format:
 
     <query_id> Q0 <doc_id> <rank> <score> <run_tag>
 
-Each file will contain:
+Output depth will follow the course requirements. We plan to output the top 100 where required, while internal retrieval and re-ranking may use larger candidate sets.
 
-- The query ID from the query file.
-- The constant `Q0`.
-- The original product ID.
-- A rank starting at `1`.
-- The retrieval score.
-- A run tag identifying the configuration.
+Directly compared runs will use the same output depth. Reciprocal Rank will be interpreted with the corresponding cutoff.
 
-Results will be ordered by non-increasing score. Ties will be handled consistently without artificially changing the scores. Product IDs will not be repeated within a query's ranking.
+Products will have original IDs, unique entries per query and sequential ranks starting at 1. Scores will be non-increasing, with consistent tie handling; scores will not be artificially changed only to remove ties.
 
-Planned run tags are:
+Intermediate runs will have individual tags. Final tags are planned as:
 
-- `datadragons-b0`
-- `datadragons-a1`
-- `datadragons-a2`
-- `datadragons-a3`
-- `datadragons-qe`
+- `datadragons-sys1`
+- `datadragons-sys2`
 
-### Interpreting results
+### Records and later data
 
-We will report both average scores and results for individual queries.
+Each experiment will record its question, configuration, reason, data split, software/model versions, run tag, results, decision and next step. Changes will be versioned in git.
 
-We will discuss improvements alongside losses in other measures. Query examples will help explain why a configuration succeeds or fails.
+Extended Qrels and Stella interleaving logs, planned for 11 and 18 January 2027, will be used according to the course protocol. Any later system revisions will be recorded separately from the earlier tuning process.
 
-Statistical significance testing is optional. If used, we will document the test and its assumptions. A p-value alone will not determine our recommendation.
+## 8. Work plan and decision log
 
-Relevance judgments and log data for held-out queries will be collected or handled according to the course protocol. These activities will remain separate from tuning.
+We will work together on methodological decisions and interpretation. Responsibilities will be agreed as the project progresses and contributions will be recorded in the lab book. No namentliche allocation is fixed at this stage.
 
-### Recording experiments
-
-For each experiment, we will record:
-
-- Date and research question.
-- Configuration and changes.
-- Reason for the changes.
-- Data version and query split.
-- Software versions and commands.
-- Run tag and evaluation results.
-- Observations, decision and next step.
-
-We will use git commits to track changes to the implementation and lab book.
-
-## 8. Work plan
-
-The project will be organised into resource inspection, baseline implementation, development of the two approaches, evaluation and documentation.
-
-Responsibilities will be agreed within the group as the project progresses and recorded in the lab book. All group members will contribute to methodological decisions and the interpretation of results.
-
-The schedule is provisional and will be aligned with the course deadlines.
-
-| Phase | Planned period | Expected output |
+| Phase | Planned dates | Output |
 | --- | --- | --- |
-| Resource and template inspection | Before main implementation | Verified data inventory, API requirements and evaluation split |
-| Baseline and tuning-set error analysis | 14–20 Dec 2026 | Baseline run, measured scores and initial failure examples |
-| Approaches 1 and 2 | 21 Dec 2026–2 Jan 2027 | Separate configurations, expansion rules and development runs |
-| Implementation milestone | 4 Jan 2027, provisional | Working template integration, run files and updated lab book |
-| Offline and online evaluation | 11 / 18 Jan 2027, provisional | Frozen configurations, evaluation and logs under the course protocol |
-| Final presentation | 1 Feb 2027, provisional | Findings, limitations and recommendations |
+| Resource check, baseline and failure analysis | 14–20 Dec 2026 | Verified resources, baseline and failure examples |
+| System 1 | 21 Dec 2026–2 Jan 2027 | Lexical experiments and selected configuration |
+| System 2 | 21 Dec 2026–2 Jan 2027 | Feasibility check, dense retrieval, fusion and re-ranking |
+| Assignment 3 | 4 Jan 2027 | Two repositories, run files and updated lab book |
+| Offline / online evaluation | 11 / 18 Jan 2027 | Evaluation results and logs |
+| Final presentation | 1 Feb 2027 | Findings, limitations and recommendations |
 
-## 9. Decision log
+Dates will be checked against the course schedule.
 
-### 11 December 2026 — Initial scope
+### Priorities and scope
 
-We selected two manageable lexical approaches:
+The main plan covers the baseline, metadata and analyzer experiments, limited field-weight and retrieval-model comparisons, controlled synonyms, dense retrieval with a feasibility check, RRF and cross-encoder re-ranking.
 
-1. Text analysis and field weighting.
-2. Controlled query expansion.
+Lower-priority extensions are P2, DFR, RM3, additional attribute detection, additional neural models, fine-tuning and LLM reformulation.
 
-BM25 remains the shared retrieval model so that the effects of these changes can be studied separately.
+We may omit or postpone further experiments if earlier development runs already show a clear improvement or if the additional effort becomes disproportionate. Decisions will be made before final evaluation and documented with their reasons and limitations. Unperformed experiments will not be reported as unsuccessful.
 
-We will implement both approaches within the course template and preserve its API. More complex methods are outside the initial scope.
+### Decision log – 12 December 2026
 
-The baseline is only a comparison point. Both proposed approaches extend the simple standard-analyzer/BM25 pipeline excluded by the assignment.
+We retain two contrasting systems in two separate repositories: enriched lexical retrieval and hybrid retrieval with neural re-ranking.
+
+Experiments first isolate individual changes before testing selected combinations. We do not assume that recall is the only bottleneck or that neural methods will outperform lexical search.
+
+Optional methods will be attempted after the main comparisons, where time and resources permit. Catalogue enrichment will preserve original product IDs and use a verified mapping.
 
 ## References
 
-- Campos, D., Kallumadi, S., Rosset, C., Zhai, C. and Magnani, A. (2023). *Overview of the TREC 2023 Product Product Search Track.* https://arxiv.org/abs/2311.07861
-
+- Abdul-Jaleel, N. et al. (2004). *UMass at TREC 2004: Novelty and HARD.* TREC 2004.
+- Amati, G. and van Rijsbergen, C. J. (2002). *Probabilistic models of information retrieval based on measuring the divergence from randomness.* ACM TOIS, 20(4).
+- Campos, D. et al. (2023). *Overview of the TREC 2023 Product Product Search Track.* https://arxiv.org/abs/2311.07861
+- Cormack, G. V., Clarke, C. L. A. and Büttcher, S. (2009). *Reciprocal rank fusion outperforms Condorcet and individual rank learning methods.* SIGIR 2009.
+- Nigam, P. et al. (2019). *Semantic product search.* KDD 2019. https://arxiv.org/abs/1907.00937
+- Nogueira, R. and Cho, K. (2019). *Passage re-ranking with BERT.* https://arxiv.org/abs/1901.04085
 - Reddy, C. K. et al. (2022). *Shopping Queries Dataset: A Large-Scale ESCI Benchmark for Improving Product Search.* https://arxiv.org/abs/2206.06588
+- TREC Product Search. *Previous editions and task instructions.* https://trec-product-search.github.io/
+- Tsagkias, M. et al. (2020). *Challenges and research opportunities in eCommerce search and recommendations.* SIGIR Forum, 54(1). https://doi.org/10.1145/3451964.3451966
+- Wang, L. et al. (2022). *Text embeddings by weakly-supervised contrastive pretraining.* https://arxiv.org/abs/2212.03533
+- Wang, L., Yang, N. and Wei, F. (2023). *Query2doc: Query expansion with large language models.* https://arxiv.org/abs/2303.07678
+- Zhai, C. and Lafferty, J. (2004). *A study of smoothing methods for language models applied to information retrieval.* ACM TOIS, 22(2).
 
-- TREC Product Search (n.d.). *Previous editions: 2024 datasets.* https://trec-product-search.github.io/previous
-
-- TREC Product Search (n.d.). *Track website.* https://trec-product-search.github.io/
-
-- Elastic (n.d.). *Search with synonyms.* https://www.elastic.co/docs/solutions/search/full-text/search-with-synonyms
-
-- Course template. *E-commerce Search Engine Project.* https://github.com/nmundt/ecommerce-search-engine-1
-
-- Course resources: DIS17 lectures; E-commerce Search Engine Project and Assignment 2 instructions.
+- DIS17 lectures, project description and assignment instructions.
