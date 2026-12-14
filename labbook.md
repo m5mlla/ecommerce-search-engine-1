@@ -22,6 +22,8 @@ Product search presents several information retrieval challenges:
 - **Sparse or noisy text:** titles may be short and descriptions may be empty or contain unrelated advertising (Tsagkias et al., 2020).
 - **Graded relevance:** products can be exact matches, substitutes, complements or irrelevant. The label depends on the query and relevance guidelines, not simply on whether one requirement is missing (Reddy et al., 2022).
 
+These challenges make product search a good test case for this course: each one maps to a building block discussed in class – the analysis pipeline (word forms, identifiers), the retrieval model (short documents), query expansion (vocabulary mismatch), document enrichment (sparse text) and re-ranking (graded relevance).
+
 The reported Recall@100 suggests limited coverage of judged relevant products within the first 100 results. We will investigate whether relevant products are missing from the candidate set or ranked too low. Re-ranking alone cannot recover products outside its candidate set.
 
 ### Objectives
